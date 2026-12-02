@@ -1,3 +1,4 @@
+
 from datetime import date, time
 from typing import Literal
 
@@ -5,8 +6,14 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
-from ..database import SessionLocal, get_db
-from ..models import Medicine, MedicineDose, MedicineScheduleTime
+from ..database import get_db
+from ..auth import get_current_user
+from ..models import (
+    User,
+    Medicine,
+    MedicineDose,
+    MedicineScheduleTime
+)
 
 
 router = APIRouter(
@@ -16,19 +23,7 @@ router = APIRouter(
 
 
 # -----------------------------
-# Database session
-# -----------------------------
-
-def get_db():
-    db = SessionLocal()
-    try:
-        yield db
-    finally:
-        db.close()
-
-
-# -----------------------------
-# Request and response models
+# Request models
 # -----------------------------
 
 class MedicineCreate(BaseModel):
@@ -36,12 +31,8 @@ class MedicineCreate(BaseModel):
     dosage: str
     frequency: str
     times: list[time]
-    start_date: str
-    end_date: str
-
-
-class DoseStatusUpdate(BaseModel):
-    status: Literal["Pending", "Taken", "Missed"]
+    start_date: date
+    end_date: date
 
 
 # -----------------------------
@@ -49,7 +40,11 @@ class DoseStatusUpdate(BaseModel):
 # -----------------------------
 
 @router.post("/")
-def add_medicine(medicine: MedicineCreate, db: Session = Depends(get_db)):
+def add_medicine(
+    medicine: MedicineCreate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
 
     if not medicine.times:
         raise HTTPException(
@@ -57,20 +52,31 @@ def add_medicine(medicine: MedicineCreate, db: Session = Depends(get_db)):
             detail="At least one medicine time is required"
         )
 
+    if medicine.end_date < medicine.start_date:
+        raise HTTPException(
+            status_code=400,
+            detail="End date cannot be before start date"
+        )
+
+    if len(set(medicine.times)) != len(medicine.times):
+        raise HTTPException(
+            status_code=400,
+            detail="Duplicate medicine times are not allowed"
+        )
+
     new_medicine = Medicine(
         name=medicine.name,
         dosage=medicine.dosage,
         frequency=medicine.frequency,
         time=medicine.times[0],
-        start_date=date.fromisoformat(medicine.start_date),
-        end_date=date.fromisoformat(medicine.end_date),
+        start_date=medicine.start_date,
+        end_date=medicine.end_date,
         status="Active",
-        user_id=1
+        user_id=current_user.id
     )
 
     db.add(new_medicine)
-    db.commit()
-    db.refresh(new_medicine)
+    db.flush()
 
     for selected_time in medicine.times:
         schedule = MedicineScheduleTime(
@@ -80,11 +86,15 @@ def add_medicine(medicine: MedicineCreate, db: Session = Depends(get_db)):
         db.add(schedule)
 
     db.commit()
+    db.refresh(new_medicine)
 
     return {
         "message": "Medicine added successfully",
         "medicine_id": new_medicine.id,
-        "times": [t.strftime("%H:%M:%S") for t in medicine.times]
+        "times": [
+            t.strftime("%H:%M:%S")
+            for t in medicine.times
+        ]
     }
 
 
@@ -93,20 +103,16 @@ def add_medicine(medicine: MedicineCreate, db: Session = Depends(get_db)):
 # -----------------------------
 
 @router.get("/")
-def get_medicines():
-    db = SessionLocal()
+def get_medicines(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
 
-    try:
-        medicines = (
-            db.query(Medicine)
-            .filter(Medicine.user_id == 1)
-            .all()
-        )
+    medicines = db.query(Medicine).filter(
+        Medicine.user_id == current_user.id
+    ).all()
 
-        return medicines
-
-    finally:
-        db.close()
+    return medicines
 
 
 # -----------------------------
@@ -114,39 +120,40 @@ def get_medicines():
 # -----------------------------
 
 @router.delete("/{medicine_id}")
-def delete_medicine(medicine_id: int):
-    db = SessionLocal()
+def delete_medicine(
+    medicine_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
 
-    try:
-        medicine = (
-            db.query(Medicine)
-            .filter(
-                Medicine.id == medicine_id,
-                Medicine.user_id == 1
-            )
-            .first()
+    medicine = db.query(Medicine).filter(
+        Medicine.id == medicine_id,
+        Medicine.user_id == current_user.id
+    ).first()
+
+    if not medicine:
+        raise HTTPException(
+            status_code=404,
+            detail="Medicine not found"
         )
 
-        if not medicine:
-            raise HTTPException(
-                status_code=404,
-                detail="Medicine not found"
-            )
+    # Delete dose history
+    db.query(MedicineDose).filter(
+        MedicineDose.medicine_id == medicine_id
+    ).delete(synchronize_session=False)
 
-        # Delete its dose history first
-        db.query(MedicineDose).filter(
-            MedicineDose.medicine_id == medicine_id
-        ).delete(synchronize_session=False)
+    # Delete scheduled times
+    db.query(MedicineScheduleTime).filter(
+        MedicineScheduleTime.medicine_id == medicine_id
+    ).delete(synchronize_session=False)
 
-        db.delete(medicine)
-        db.commit()
+    # Delete medicine
+    db.delete(medicine)
+    db.commit()
 
-        return {
-            "message": "Medicine deleted successfully"
-        }
-
-    finally:
-        db.close()
+    return {
+        "message": "Medicine deleted successfully"
+    }
 
 
 # -----------------------------
@@ -156,10 +163,12 @@ def delete_medicine(medicine_id: int):
 @router.get("/doses/")
 def get_doses(
     dose_date: date = Query(...),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
 ):
+
     medicines = db.query(Medicine).filter(
-        Medicine.user_id == 1,
+        Medicine.user_id == current_user.id,
         Medicine.start_date <= dose_date,
         Medicine.end_date >= dose_date,
         Medicine.status == "Active"
@@ -168,11 +177,15 @@ def get_doses(
     result = []
 
     for medicine in medicines:
+
         schedules = db.query(MedicineScheduleTime).filter(
             MedicineScheduleTime.medicine_id == medicine.id
-        ).order_by(MedicineScheduleTime.dose_time).all()
+        ).order_by(
+            MedicineScheduleTime.dose_time
+        ).all()
 
         for schedule in schedules:
+
             dose = db.query(MedicineDose).filter(
                 MedicineDose.medicine_id == medicine.id,
                 MedicineDose.dose_date == dose_date,
@@ -184,7 +197,9 @@ def get_doses(
                 "medicine_name": medicine.name,
                 "dosage": medicine.dosage,
                 "dose_date": str(dose_date),
-                "dose_time": schedule.dose_time.strftime("%H:%M:%S"),
+                "dose_time": schedule.dose_time.strftime(
+                    "%H:%M:%S"
+                ),
                 "status": dose.status if dose else "Pending"
             })
 
@@ -201,11 +216,13 @@ def update_dose_status(
     dose_date: date,
     dose_time: time,
     status: Literal["Pending", "Taken", "Missed"],
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
 ):
+
     medicine = db.query(Medicine).filter(
         Medicine.id == medicine_id,
-        Medicine.user_id == 1
+        Medicine.user_id == current_user.id
     ).first()
 
     if not medicine:
