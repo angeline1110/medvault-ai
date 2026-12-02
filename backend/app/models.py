@@ -7,6 +7,7 @@ from sqlalchemy import (
     Integer,
     String,
     Time,
+    Text,
     UniqueConstraint,
 )
 from .database import Base
@@ -132,4 +133,40 @@ class Appointment(Base):
         ForeignKey("users.id"),
         nullable=False,
         index=True,
+    )
+
+class EmergencyProfile(Base):
+    __tablename__ = "emergency_profiles"
+
+    id = Column(Integer, primary_key=True, index=True)
+
+    blood_group = Column(String, nullable=True)
+    allergies = Column(Text, nullable=True)
+    medical_conditions = Column(Text, nullable=True)
+    current_medications = Column(Text, nullable=True)
+
+    emergency_contact_name = Column(String, nullable=True)
+    emergency_contact_phone = Column(String, nullable=True)
+    emergency_contact_relation = Column(String, nullable=True)
+
+    additional_notes = Column(Text, nullable=True)
+
+    access_token = Column(
+        String,
+        unique=True,
+        index=True,
+        nullable=False,
+    )
+
+    is_enabled = Column(
+        Boolean,
+        default=False,
+        nullable=False,
+    )
+
+    user_id = Column(
+        Integer,
+        ForeignKey("users.id"),
+        unique=True,
+        nullable=False,
     )
