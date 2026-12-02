@@ -3,9 +3,11 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from .database import Base, engine
 import app.models
+
 from app.routers.users import router as user_router
 from app.routers.medicines import router as medicine_router
 from app.routers.medical_records import router as medical_records_router
+from app.routers.appointments import router as appointment_router
 
 
 app = FastAPI(title="MedVault AI API")
@@ -32,6 +34,7 @@ Base.metadata.create_all(bind=engine)
 app.include_router(user_router)
 app.include_router(medicine_router)
 app.include_router(medical_records_router)
+app.include_router(appointment_router)
 
 
 @app.get("/")

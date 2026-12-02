@@ -105,3 +105,31 @@ class MedicineDose(Base):
             "dose_time",
         ),
     )
+
+class Appointment(Base):
+    __tablename__ = "appointments"
+
+    id = Column(Integer, primary_key=True, index=True)
+
+    doctor_name = Column(String, nullable=False)
+    specialization = Column(String, nullable=False)
+    hospital_name = Column(String, nullable=False)
+
+    appointment_date = Column(Date, nullable=False)
+    appointment_time = Column(Time, nullable=False)
+
+    reason = Column(String, nullable=True)
+    notes = Column(String, nullable=True)
+
+    status = Column(
+        String,
+        default="Scheduled",
+        nullable=False,
+    )
+
+    user_id = Column(
+        Integer,
+        ForeignKey("users.id"),
+        nullable=False,
+        index=True,
+    )
