@@ -1,0 +1,107 @@
+
+from sqlalchemy import (
+    Boolean,
+    Column,
+    Date,
+    ForeignKey,
+    Integer,
+    String,
+    Time,
+    UniqueConstraint,
+)
+from .database import Base
+
+
+class User(Base):
+    __tablename__ = "users"
+
+    id = Column(Integer, primary_key=True, index=True)
+    full_name = Column(String, nullable=False)
+    email = Column(String, unique=True, index=True)
+    hashed_password = Column(String, nullable=False)
+    is_active = Column(Boolean, default=True)
+
+
+class MedicalRecord(Base):
+    __tablename__ = "medical_records"
+
+    id = Column(Integer, primary_key=True, index=True)
+    title = Column(String, nullable=False)
+    record_type = Column(String, nullable=False)
+    record_date = Column(Date, nullable=True)
+    status = Column(String, default="Available")
+    file_name = Column(String, nullable=True)
+
+    user_id = Column(
+        Integer,
+        ForeignKey("users.id"),
+        nullable=False,
+    )
+
+
+class Medicine(Base):
+    __tablename__ = "medicines"
+
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String, nullable=False)
+    dosage = Column(String, nullable=False)
+    frequency = Column(String, nullable=False)
+    time = Column(Time, nullable=True)
+    start_date = Column(Date, nullable=True)
+    end_date = Column(Date, nullable=True)
+    status = Column(String, default="Active")
+
+    user_id = Column(
+        Integer,
+        ForeignKey("users.id"),
+        nullable=False,
+    )
+
+
+class MedicineScheduleTime(Base):
+    __tablename__ = "medicine_schedule_times"
+
+    id = Column(Integer, primary_key=True, index=True)
+
+    medicine_id = Column(
+        Integer,
+        ForeignKey("medicines.id"),
+        nullable=False,
+    )
+
+    dose_time = Column(Time, nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint(
+            "medicine_id",
+            "dose_time",
+            name="unique_medicine_schedule_time",
+        ),
+    )
+class MedicineDose(Base):
+    __tablename__ = "medicine_doses"
+
+    id = Column(Integer, primary_key=True, index=True)
+
+    medicine_id = Column(
+        Integer,
+        ForeignKey("medicines.id"),
+        nullable=False,
+    )
+
+    dose_date = Column(Date, nullable=False)
+    dose_time = Column(Time, nullable=False)
+
+    status = Column(
+        String,
+        default="Pending",
+        nullable=False,
+    )
+
+    __table_args__ = (
+        UniqueConstraint(
+            "medicine_id",
+            "dose_date",
+            "dose_time",
+        ),
+    )
