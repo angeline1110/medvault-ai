@@ -36,15 +36,20 @@ class MedicineCreate(BaseModel):
 
 
 # -----------------------------
-# Add a medicine
+# Helper functions
 # -----------------------------
 
-@router.post("/")
-def add_medicine(
-    medicine: MedicineCreate,
-    db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
-):
+def validate_medicine(medicine):
+
+    if not all([
+        medicine.name.strip(),
+        medicine.dosage.strip(),
+        medicine.frequency.strip()
+    ]):
+        raise HTTPException(
+            status_code=400,
+            detail="Medicine name, dosage and frequency are required"
+        )
 
     if not medicine.times:
         raise HTTPException(
@@ -58,17 +63,80 @@ def add_medicine(
             detail="End date cannot be before start date"
         )
 
+    if any(t.tzinfo is not None for t in medicine.times):
+        raise HTTPException(
+            status_code=400,
+            detail="Use local medicine times without timezone offsets"
+        )
+
     if len(set(medicine.times)) != len(medicine.times):
         raise HTTPException(
             status_code=400,
             detail="Duplicate medicine times are not allowed"
         )
 
+
+def get_owned_medicine(medicine_id, db, user_id):
+
+    medicine = db.query(Medicine).filter(
+        Medicine.id == medicine_id,
+        Medicine.user_id == user_id
+    ).first()
+
+    if not medicine:
+        raise HTTPException(
+            status_code=404,
+            detail="Medicine not found"
+        )
+
+    return medicine
+
+
+def serialize_medicine(medicine, db):
+
+    schedules = db.query(MedicineScheduleTime).filter(
+        MedicineScheduleTime.medicine_id == medicine.id
+    ).order_by(
+        MedicineScheduleTime.dose_time
+    ).all()
+
+    return {
+        "id": medicine.id,
+        "name": medicine.name,
+        "dosage": medicine.dosage,
+        "frequency": medicine.frequency,
+        "time": medicine.time,
+        "times": [
+            schedule.dose_time.strftime("%H:%M:%S")
+            for schedule in schedules
+        ],
+        "start_date": medicine.start_date,
+        "end_date": medicine.end_date,
+        "status": medicine.status,
+        "user_id": medicine.user_id
+    }
+
+
+# -----------------------------
+# Add a medicine
+# -----------------------------
+
+@router.post("/")
+def add_medicine(
+    medicine: MedicineCreate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+
+    validate_medicine(medicine)
+
+    selected_times = sorted(medicine.times)
+
     new_medicine = Medicine(
-        name=medicine.name,
-        dosage=medicine.dosage,
-        frequency=medicine.frequency,
-        time=medicine.times[0],
+        name=medicine.name.strip(),
+        dosage=medicine.dosage.strip(),
+        frequency=medicine.frequency.strip(),
+        time=selected_times[0],
         start_date=medicine.start_date,
         end_date=medicine.end_date,
         status="Active",
@@ -78,11 +146,13 @@ def add_medicine(
     db.add(new_medicine)
     db.flush()
 
-    for selected_time in medicine.times:
+    for selected_time in selected_times:
+
         schedule = MedicineScheduleTime(
             medicine_id=new_medicine.id,
             dose_time=selected_time
         )
+
         db.add(schedule)
 
     db.commit()
@@ -93,7 +163,7 @@ def add_medicine(
         "medicine_id": new_medicine.id,
         "times": [
             t.strftime("%H:%M:%S")
-            for t in medicine.times
+            for t in selected_times
         ]
     }
 
@@ -112,48 +182,10 @@ def get_medicines(
         Medicine.user_id == current_user.id
     ).all()
 
-    return medicines
-
-
-# -----------------------------
-# Delete a medicine
-# -----------------------------
-
-@router.delete("/{medicine_id}")
-def delete_medicine(
-    medicine_id: int,
-    db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
-):
-
-    medicine = db.query(Medicine).filter(
-        Medicine.id == medicine_id,
-        Medicine.user_id == current_user.id
-    ).first()
-
-    if not medicine:
-        raise HTTPException(
-            status_code=404,
-            detail="Medicine not found"
-        )
-
-    # Delete dose history
-    db.query(MedicineDose).filter(
-        MedicineDose.medicine_id == medicine_id
-    ).delete(synchronize_session=False)
-
-    # Delete scheduled times
-    db.query(MedicineScheduleTime).filter(
-        MedicineScheduleTime.medicine_id == medicine_id
-    ).delete(synchronize_session=False)
-
-    # Delete medicine
-    db.delete(medicine)
-    db.commit()
-
-    return {
-        "message": "Medicine deleted successfully"
-    }
+    return [
+        serialize_medicine(medicine, db)
+        for medicine in medicines
+    ]
 
 
 # -----------------------------
@@ -168,42 +200,201 @@ def get_doses(
 ):
 
     medicines = db.query(Medicine).filter(
-        Medicine.user_id == current_user.id,
-        Medicine.start_date <= dose_date,
-        Medicine.end_date >= dose_date,
-        Medicine.status == "Active"
+        Medicine.user_id == current_user.id
     ).all()
 
     result = []
 
     for medicine in medicines:
 
-        schedules = db.query(MedicineScheduleTime).filter(
-            MedicineScheduleTime.medicine_id == medicine.id
-        ).order_by(
-            MedicineScheduleTime.dose_time
+        recorded_doses = db.query(MedicineDose).filter(
+            MedicineDose.medicine_id == medicine.id,
+            MedicineDose.dose_date == dose_date
         ).all()
 
-        for schedule in schedules:
+        recorded_map = {
+            dose.dose_time: dose.status
+            for dose in recorded_doses
+        }
 
-            dose = db.query(MedicineDose).filter(
-                MedicineDose.medicine_id == medicine.id,
-                MedicineDose.dose_date == dose_date,
-                MedicineDose.dose_time == schedule.dose_time
-            ).first()
+        dose_times = set(recorded_map.keys())
+
+        if (
+            medicine.start_date <= dose_date
+            <= medicine.end_date
+            and medicine.status == "Active"
+        ):
+
+            schedules = db.query(MedicineScheduleTime).filter(
+                MedicineScheduleTime.medicine_id == medicine.id
+            ).all()
+
+            dose_times.update(
+                schedule.dose_time
+                for schedule in schedules
+            )
+
+        for selected_time in sorted(dose_times):
 
             result.append({
                 "medicine_id": medicine.id,
                 "medicine_name": medicine.name,
                 "dosage": medicine.dosage,
                 "dose_date": str(dose_date),
-                "dose_time": schedule.dose_time.strftime(
+                "dose_time": selected_time.strftime(
                     "%H:%M:%S"
                 ),
-                "status": dose.status if dose else "Pending"
+                "status": recorded_map.get(
+                    selected_time,
+                    "Pending"
+                )
             })
 
-    return result
+    return sorted(
+        result,
+        key=lambda item: item["dose_time"]
+    )
+
+
+# -----------------------------
+# Get individual medicine
+# -----------------------------
+
+@router.get("/{medicine_id}")
+def get_medicine(
+    medicine_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+
+    medicine = get_owned_medicine(
+        medicine_id,
+        db,
+        current_user.id
+    )
+
+    return serialize_medicine(medicine, db)
+
+
+# -----------------------------
+# Edit medicine
+# -----------------------------
+
+@router.put("/{medicine_id}")
+def edit_medicine(
+    medicine_id: int,
+    updated: MedicineCreate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+
+    medicine = get_owned_medicine(
+        medicine_id,
+        db,
+        current_user.id
+    )
+
+    validate_medicine(updated)
+
+    existing_schedules = db.query(
+        MedicineScheduleTime
+    ).filter(
+        MedicineScheduleTime.medicine_id == medicine_id
+    ).all()
+
+    old_times = {
+        schedule.dose_time
+        for schedule in existing_schedules
+    }
+
+    new_times = set(updated.times)
+
+    schedule_changed = (
+        old_times != new_times
+        or medicine.start_date != updated.start_date
+        or medicine.end_date != updated.end_date
+    )
+
+    if schedule_changed:
+
+        recorded_dose = db.query(MedicineDose).filter(
+            MedicineDose.medicine_id == medicine_id,
+            MedicineDose.dose_date >= date.today()
+        ).first()
+
+        if recorded_dose:
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    "Schedule cannot be changed while "
+                    "today's or future doses are recorded"
+                )
+            )
+
+    medicine.name = updated.name.strip()
+    medicine.dosage = updated.dosage.strip()
+    medicine.frequency = updated.frequency.strip()
+    medicine.start_date = updated.start_date
+    medicine.end_date = updated.end_date
+    medicine.time = min(new_times)
+
+    # Remove timings that are no longer required
+    for schedule in existing_schedules:
+
+        if schedule.dose_time not in new_times:
+            db.delete(schedule)
+
+    # Add newly selected timings
+    for selected_time in new_times - old_times:
+
+        db.add(
+            MedicineScheduleTime(
+                medicine_id=medicine_id,
+                dose_time=selected_time
+            )
+        )
+
+    # Existing dose records are not deleted
+    db.commit()
+    db.refresh(medicine)
+
+    return {
+        "message": "Medicine updated successfully",
+        "medicine": serialize_medicine(medicine, db)
+    }
+
+
+# -----------------------------
+# Delete a medicine
+# -----------------------------
+
+@router.delete("/{medicine_id}")
+def delete_medicine(
+    medicine_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+
+    medicine = get_owned_medicine(
+        medicine_id,
+        db,
+        current_user.id
+    )
+
+    db.query(MedicineDose).filter(
+        MedicineDose.medicine_id == medicine_id
+    ).delete(synchronize_session=False)
+
+    db.query(MedicineScheduleTime).filter(
+        MedicineScheduleTime.medicine_id == medicine_id
+    ).delete(synchronize_session=False)
+
+    db.delete(medicine)
+    db.commit()
+
+    return {
+        "message": "Medicine deleted successfully"
+    }
 
 
 # -----------------------------
@@ -220,33 +411,11 @@ def update_dose_status(
     current_user: User = Depends(get_current_user)
 ):
 
-    medicine = db.query(Medicine).filter(
-        Medicine.id == medicine_id,
-        Medicine.user_id == current_user.id
-    ).first()
-
-    if not medicine:
-        raise HTTPException(
-            status_code=404,
-            detail="Medicine not found"
-        )
-
-    if dose_date < medicine.start_date or dose_date > medicine.end_date:
-        raise HTTPException(
-            status_code=400,
-            detail="Dose date is outside the medicine's prescribed date range"
-        )
-
-    scheduled_time = db.query(MedicineScheduleTime).filter(
-        MedicineScheduleTime.medicine_id == medicine_id,
-        MedicineScheduleTime.dose_time == dose_time
-    ).first()
-
-    if not scheduled_time:
-        raise HTTPException(
-            status_code=400,
-            detail="This time is not scheduled for the medicine"
-        )
+    medicine = get_owned_medicine(
+        medicine_id,
+        db,
+        current_user.id
+    )
 
     dose = db.query(MedicineDose).filter(
         MedicineDose.medicine_id == medicine_id,
@@ -254,15 +423,41 @@ def update_dose_status(
         MedicineDose.dose_time == dose_time
     ).first()
 
+    # Allow corrections to existing historical records
     if dose:
         dose.status = status
+
     else:
+
+        if (
+            dose_date < medicine.start_date
+            or dose_date > medicine.end_date
+        ):
+            raise HTTPException(
+                status_code=400,
+                detail="Dose date is outside the prescribed date range"
+            )
+
+        scheduled_time = db.query(
+            MedicineScheduleTime
+        ).filter(
+            MedicineScheduleTime.medicine_id == medicine_id,
+            MedicineScheduleTime.dose_time == dose_time
+        ).first()
+
+        if not scheduled_time:
+            raise HTTPException(
+                status_code=400,
+                detail="This time is not scheduled for the medicine"
+            )
+
         dose = MedicineDose(
             medicine_id=medicine_id,
             dose_date=dose_date,
             dose_time=dose_time,
             status=status
         )
+
         db.add(dose)
 
     db.commit()
