@@ -1,4 +1,5 @@
 
+
 from sqlalchemy import (
     Boolean,
     Column,
@@ -11,6 +12,8 @@ from sqlalchemy import (
     UniqueConstraint,
 )
 from .database import Base
+from datetime import datetime, timezone
+from sqlalchemy import DateTime
 
 
 class User(Base):
@@ -169,4 +172,51 @@ class EmergencyProfile(Base):
         ForeignKey("users.id"),
         unique=True,
         nullable=False,
+    )
+
+
+class AIReportSummary(Base):
+    __tablename__ = "ai_report_summaries"
+
+    id = Column(
+        Integer,
+        primary_key=True,
+        index=True
+    )
+
+    record_id = Column(
+        Integer,
+        ForeignKey("medical_records.id"),
+        nullable=False,
+        unique=True
+    )
+
+    user_id = Column(
+        Integer,
+        ForeignKey("users.id"),
+        nullable=False,
+        index=True
+    )
+
+    summary_json = Column(
+        Text,
+        nullable=False
+    )
+
+    model_name = Column(
+        String,
+        nullable=False
+    )
+
+    created_at = Column(
+        DateTime,
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False
+    )
+
+    updated_at = Column(
+        DateTime,
+        default=lambda: datetime.now(timezone.utc),
+        onupdate=lambda: datetime.now(timezone.utc),
+        nullable=False
     )

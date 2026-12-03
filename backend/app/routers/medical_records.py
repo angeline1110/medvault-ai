@@ -4,6 +4,7 @@ import shutil
 from datetime import date
 from pathlib import Path
 from uuid import uuid4
+from ..models import AIReportSummary
 
 from fastapi import (
     APIRouter,
@@ -310,7 +311,10 @@ def delete_medical_record(
         get_safe_file_path(file_name)
         if file_name else None
     )
-
+    db.query(AIReportSummary).filter(
+    AIReportSummary.record_id == record.id,
+    AIReportSummary.user_id == current_user.id
+).delete(synchronize_session=False)
     db.delete(record)
     db.commit()
 
