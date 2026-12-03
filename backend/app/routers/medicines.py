@@ -1,5 +1,5 @@
 
-from datetime import date, time
+from datetime import date, time, datetime, timedelta
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -254,6 +254,125 @@ def get_doses(
         result,
         key=lambda item: item["dose_time"]
     )
+
+
+# -----------------------------
+# Today's medicine reminders
+# -----------------------------
+
+@router.get("/reminders/today")
+def get_today_reminders(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+
+    now = datetime.now()
+    today = now.date()
+
+    doses = get_doses(
+        dose_date=today,
+        db=db,
+        current_user=current_user
+    )
+
+    reminders = []
+
+    for dose in doses:
+
+        scheduled_time = datetime.combine(
+            today,
+            time.fromisoformat(dose["dose_time"])
+        )
+
+        reminder_status = dose["status"]
+
+        if dose["status"] == "Pending":
+
+            if now < scheduled_time:
+                reminder_status = "Upcoming"
+
+            elif now <= scheduled_time + timedelta(minutes=30):
+                reminder_status = "Due"
+
+            else:
+                reminder_status = "Overdue"
+
+        reminders.append({
+            **dose,
+            "reminder_status": reminder_status
+        })
+
+    return {
+        "date": str(today),
+        "current_time": now.strftime("%H:%M:%S"),
+        "total_reminders": len(reminders),
+        "reminders": reminders
+    }
+
+
+# -----------------------------
+# Today's medication progress
+# -----------------------------
+
+@router.get("/progress/today")
+def get_today_progress(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+
+    reminder_data = get_today_reminders(
+        db=db,
+        current_user=current_user
+    )
+
+    reminders = reminder_data["reminders"]
+
+    total = len(reminders)
+
+    taken = sum(
+        r["reminder_status"] == "Taken"
+        for r in reminders
+    )
+
+    missed = sum(
+        r["reminder_status"] == "Missed"
+        for r in reminders
+    )
+
+    upcoming = sum(
+        r["reminder_status"] == "Upcoming"
+        for r in reminders
+    )
+
+    due = sum(
+        r["reminder_status"] == "Due"
+        for r in reminders
+    )
+
+    overdue = sum(
+        r["reminder_status"] == "Overdue"
+        for r in reminders
+    )
+
+    pending = upcoming + due + overdue
+
+    completion_percentage = (
+        round((taken / total) * 100, 2)
+        if total > 0 else 0
+    )
+
+    return {
+        "date": reminder_data["date"],
+        "total_doses": total,
+        "taken": taken,
+        "missed": missed,
+        "pending": pending,
+        "upcoming": upcoming,
+        "due": due,
+        "overdue": overdue,
+        "completion_percentage": completion_percentage
+    }
+
 
 
 # -----------------------------
