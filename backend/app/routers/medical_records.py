@@ -1,10 +1,11 @@
 
-import os
-import shutil
 from datetime import date
 from pathlib import Path
 from uuid import uuid4
-from ..models import AIReportSummary
+from io import BytesIO
+
+import pymupdf
+from PIL import Image
 
 from fastapi import (
     APIRouter,
@@ -14,13 +15,17 @@ from fastapi import (
     UploadFile,
     HTTPException,
 )
+
 from fastapi.responses import FileResponse
-from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from ..database import get_db
 from ..auth import get_current_user
-from ..models import MedicalRecord, User
+from ..models import (
+    MedicalRecord,
+    User,
+    AIReportSummary,
+)
 
 
 router = APIRouter(
@@ -29,8 +34,16 @@ router = APIRouter(
 )
 
 
+# -----------------------------
+# Upload configuration
+# -----------------------------
+
 UPLOAD_DIR = Path("uploads/medical_records").resolve()
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+
+MAX_FILE_SIZE = 10 * 1024 * 1024
+
+MAX_IMAGE_PIXELS = 25_000_000
 
 ALLOWED_EXTENSIONS = {
     ".pdf",
@@ -45,16 +58,6 @@ MEDIA_TYPES = {
     ".jpeg": "image/jpeg",
     ".png": "image/png",
 }
-
-
-# -----------------------------
-# Request model
-# -----------------------------
-
-class MedicalRecordCreate(BaseModel):
-    title: str
-    record_type: str
-    record_date: date | None = None
 
 
 # -----------------------------
@@ -121,28 +124,112 @@ def get_record_file(record: MedicalRecord):
 
 
 # -----------------------------
-# Create a medical record
+# Validate medical document
 # -----------------------------
 
-@router.post("/")
-def create_medical_record(
-    record: MedicalRecordCreate,
-    db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+def validate_document(
+    file_content: bytes,
+    file_extension: str,
 ):
-    new_record = MedicalRecord(
-        title=record.title,
-        record_type=record.record_type,
-        record_date=record.record_date,
-        status="Available",
-        user_id=current_user.id,
-    )
 
-    db.add(new_record)
-    db.commit()
-    db.refresh(new_record)
+    if not file_content:
+        raise HTTPException(
+            status_code=400,
+            detail="The uploaded file is empty.",
+        )
 
-    return new_record
+    if len(file_content) > MAX_FILE_SIZE:
+        raise HTTPException(
+            status_code=413,
+            detail="File size must not exceed 10 MB.",
+        )
+
+    # Validate PDF documents
+    if file_extension == ".pdf":
+
+        if not file_content.startswith(b"%PDF-"):
+            raise HTTPException(
+                status_code=400,
+                detail="The uploaded file is not a valid PDF.",
+            )
+
+        try:
+            with pymupdf.open(
+                stream=file_content,
+                filetype="pdf",
+            ) as document:
+
+                if not document.is_pdf:
+                    raise HTTPException(
+                        status_code=400,
+                        detail="Invalid PDF document.",
+                    )
+
+                if document.needs_pass:
+                    raise HTTPException(
+                        status_code=400,
+                        detail="Password-protected PDFs are not supported.",
+                    )
+
+                if document.page_count == 0:
+                    raise HTTPException(
+                        status_code=400,
+                        detail="The PDF contains no pages.",
+                    )
+
+        except HTTPException:
+            raise
+
+        except Exception:
+            raise HTTPException(
+                status_code=400,
+                detail="The PDF is invalid or corrupted.",
+            )
+
+    # Validate image documents
+    elif file_extension in {".jpg", ".jpeg", ".png"}:
+
+        expected_format = (
+            "PNG"
+            if file_extension == ".png"
+            else "JPEG"
+        )
+
+        try:
+            with Image.open(BytesIO(file_content)) as image:
+
+                if image.format != expected_format:
+                    raise HTTPException(
+                        status_code=400,
+                        detail="File content does not match its extension.",
+                    )
+
+                if image.width * image.height > MAX_IMAGE_PIXELS:
+                    raise HTTPException(
+                        status_code=400,
+                        detail="Image resolution is too large.",
+                    )
+
+                image.verify()
+
+            # Reopen and decode to detect damaged images
+            with Image.open(BytesIO(file_content)) as image:
+                image.load()
+
+        except HTTPException:
+            raise
+
+        except Exception:
+            raise HTTPException(
+                status_code=400,
+                detail="The image is invalid or corrupted.",
+            )
+
+    else:
+        raise HTTPException(
+            status_code=400,
+            detail="Unsupported file format.",
+        )
 
 
 # -----------------------------
@@ -156,6 +243,9 @@ def get_medical_records(
 ):
     records = db.query(MedicalRecord).filter(
         MedicalRecord.user_id == current_user.id
+    ).order_by(
+        MedicalRecord.record_date.desc(),
+        MedicalRecord.id.desc(),
     ).all()
 
     return records
@@ -169,20 +259,63 @@ def get_medical_records(
 def upload_medical_record(
     title: str = Form(...),
     record_type: str = Form(...),
-    record_date: date | None = Form(None),
+    record_date: date = Form(...),
     file: UploadFile = File(...),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    file_extension = os.path.splitext(
-        file.filename or ""
-    )[1].lower()
+
+    title = title.strip()
+    record_type = record_type.strip()
+
+    if not title:
+        raise HTTPException(
+            status_code=400,
+            detail="Medical record title is required.",
+        )
+
+    if not record_type:
+        raise HTTPException(
+            status_code=400,
+            detail="Medical record type is required.",
+        )
+
+    if not file.filename:
+        raise HTTPException(
+            status_code=400,
+            detail="A medical document is required.",
+        )
+
+    file_extension = Path(
+        file.filename
+    ).suffix.lower()
 
     if file_extension not in ALLOWED_EXTENSIONS:
         raise HTTPException(
             status_code=400,
             detail="Only PDF, JPG, JPEG and PNG files are allowed.",
         )
+
+    # Read at most 10 MB plus one byte
+    try:
+        file_content = file.file.read(
+            MAX_FILE_SIZE + 1
+        )
+
+    except Exception:
+        raise HTTPException(
+            status_code=400,
+            detail="Unable to read the uploaded file.",
+        )
+
+    finally:
+        file.file.close()
+
+    # Validate file before saving
+    validate_document(
+        file_content,
+        file_extension,
+    )
 
     # Generate a unique filename
     unique_filename = (
@@ -191,10 +324,15 @@ def upload_medical_record(
 
     file_path = get_safe_file_path(unique_filename)
 
-    try:
-        with open(file_path, "xb") as buffer:
-            shutil.copyfileobj(file.file, buffer)
+    file_created = False
 
+    try:
+        # Save validated document
+        with open(file_path, "xb") as buffer:
+            file_created = True
+            buffer.write(file_content)
+
+        # Save record in database
         new_record = MedicalRecord(
             title=title,
             record_type=record_type,
@@ -210,12 +348,15 @@ def upload_medical_record(
     except Exception:
         db.rollback()
 
-        if file_path.is_file():
-            file_path.unlink()
+        if file_created:
+            try:
+                file_path.unlink(missing_ok=True)
+            except OSError:
+                pass
 
         raise HTTPException(
             status_code=500,
-            detail="Unable to save medical record",
+            detail="Unable to save medical record.",
         )
 
     db.refresh(new_record)
@@ -311,23 +452,40 @@ def delete_medical_record(
         get_safe_file_path(file_name)
         if file_name else None
     )
-    db.query(AIReportSummary).filter(
-    AIReportSummary.record_id == record.id,
-    AIReportSummary.user_id == current_user.id
-).delete(synchronize_session=False)
-    db.delete(record)
-    db.commit()
+
+    try:
+        # Delete associated AI summary
+        db.query(AIReportSummary).filter(
+            AIReportSummary.record_id == record.id,
+            AIReportSummary.user_id == current_user.id,
+        ).delete(synchronize_session=False)
+
+        # Delete medical record
+        db.delete(record)
+        db.commit()
+
+    except Exception:
+        db.rollback()
+
+        raise HTTPException(
+            status_code=500,
+            detail="Unable to delete medical record.",
+        )
 
     # Preserve files referenced by other legacy records
     if file_path and file_path.is_file():
 
-        remaining_reference = db.query(MedicalRecord).filter(
+        remaining_reference = db.query(
+            MedicalRecord
+        ).filter(
             MedicalRecord.file_name == file_name
         ).first()
 
         if not remaining_reference:
+
             try:
                 file_path.unlink()
+
             except OSError:
                 return {
                     "message": "Record deleted, but file cleanup failed",

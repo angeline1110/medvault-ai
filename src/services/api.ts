@@ -26,11 +26,12 @@ export class ApiError extends Error {
   }
 }
 
-export async function apiRequest<T>(
+// Shared request function
+async function sendRequest(
   endpoint: string,
   options: RequestInit = {},
   authenticated = true
-): Promise<T> {
+): Promise<Response> {
   const headers = new Headers(options.headers);
 
   if (
@@ -94,9 +95,39 @@ export async function apiRequest<T>(
     throw new ApiError(message, response.status);
   }
 
+  return response;
+}
+
+// JSON API requests
+export async function apiRequest<T>(
+  endpoint: string,
+  options: RequestInit = {},
+  authenticated = true
+): Promise<T> {
+  const response = await sendRequest(
+    endpoint,
+    options,
+    authenticated
+  );
+
   if (response.status === 204) {
     return undefined as T;
   }
 
   return (await response.json()) as T;
+}
+
+// Binary file requests
+export async function apiBlobRequest(
+  endpoint: string,
+  options: RequestInit = {},
+  authenticated = true
+): Promise<Blob> {
+  const response = await sendRequest(
+    endpoint,
+    options,
+    authenticated
+  );
+
+  return response.blob();
 }
