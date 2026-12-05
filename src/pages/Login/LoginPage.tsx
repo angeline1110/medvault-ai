@@ -1,19 +1,17 @@
+
 import { Link, useNavigate } from "react-router-dom";
 import { useForm } from "react-hook-form";
 import { useState } from "react";
+import { login } from "../../services/authService";
 
 type LoginForm = {
   email: string;
   password: string;
 };
 
-type LoginResponse = {
-  access_token: string;
-  token_type: string;
-};
-
 function LoginPage() {
   const navigate = useNavigate();
+
   const [serverError, setServerError] = useState("");
   const [isLoading, setIsLoading] = useState(false);
 
@@ -23,41 +21,18 @@ function LoginPage() {
     formState: { errors },
   } = useForm<LoginForm>();
 
+  // Login functionality
   const onSubmit = async (data: LoginForm) => {
     setServerError("");
     setIsLoading(true);
 
     try {
-      const response = await fetch(
-        "http://127.0.0.1:8000/users/login",
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify(data),
-        }
-      );
+      await login({
+        email: data.email.trim(),
+        password: data.password,
+      });
 
-      const result: LoginResponse | { detail: string } =
-        await response.json();
-
-      if (!response.ok) {
-        throw new Error(
-          "detail" in result
-            ? result.detail
-            : "Login failed"
-        );
-      }
-
-      // Save JWT token
-      localStorage.setItem(
-        "access_token",
-        result.access_token
-      );
-
-      // Go to dashboard
-      navigate("/dashboard");
+      navigate("/dashboard", { replace: true });
     } catch (error) {
       setServerError(
         error instanceof Error
@@ -72,9 +47,11 @@ function LoginPage() {
   return (
     <div className="flex min-h-screen">
 
-      {/* Left */}
+      {/* Left Side */}
       <div className="hidden flex-1 items-center justify-center bg-gradient-to-br from-blue-700 via-blue-600 to-indigo-700 px-12 lg:flex">
+
         <div className="max-w-xl text-white">
+
           <h1 className="text-5xl font-bold tracking-tight">
             Welcome Back
           </h1>
@@ -83,11 +60,14 @@ function LoginPage() {
             Securely access your medical records, appointments,
             prescriptions and AI health insights from anywhere.
           </p>
+
         </div>
+
       </div>
 
-      {/* Right */}
+      {/* Right Side */}
       <div className="flex flex-1 items-center justify-center bg-slate-50 px-6 py-12">
+
         <div className="w-full max-w-md rounded-3xl bg-white p-10 shadow-xl">
 
           <h2 className="text-3xl font-bold text-slate-900">
@@ -98,13 +78,17 @@ function LoginPage() {
             Sign in to your account
           </p>
 
-          {/* Server error */}
+          {/* Server Error */}
           {serverError && (
-            <div className="mt-6 rounded-xl bg-red-50 px-4 py-3 text-sm text-red-600">
+            <div
+              role="alert"
+              className="mt-6 rounded-xl bg-red-50 px-4 py-3 text-sm text-red-600"
+            >
               {serverError}
             </div>
           )}
 
+          {/* Login Form */}
           <form
             onSubmit={handleSubmit(onSubmit)}
             className="mt-8 space-y-6"
@@ -112,12 +96,18 @@ function LoginPage() {
 
             {/* Email */}
             <div>
-              <label className="mb-2 block font-medium text-slate-700">
+
+              <label
+                htmlFor="email"
+                className="mb-2 block font-medium text-slate-700"
+              >
                 Email
               </label>
 
               <input
+                id="email"
                 type="email"
+                autoComplete="email"
                 placeholder="john@example.com"
                 {...register("email", {
                   required: "Email is required",
@@ -130,17 +120,24 @@ function LoginPage() {
                   {errors.email.message}
                 </p>
               )}
+
             </div>
 
             {/* Password */}
             <div>
-              <label className="mb-2 block font-medium text-slate-700">
+
+              <label
+                htmlFor="password"
+                className="mb-2 block font-medium text-slate-700"
+              >
                 Password
               </label>
 
               <input
+                id="password"
                 type="password"
-                placeholder="••••••••"
+                autoComplete="current-password"
+                placeholder="Enter your password"
                 {...register("password", {
                   required: "Password is required",
                   minLength: {
@@ -156,9 +153,10 @@ function LoginPage() {
                   {errors.password.message}
                 </p>
               )}
+
             </div>
 
-            {/* Login button */}
+            {/* Login Button */}
             <button
               type="submit"
               disabled={isLoading}
@@ -166,19 +164,25 @@ function LoginPage() {
             >
               {isLoading ? "Logging in..." : "Login"}
             </button>
+
           </form>
 
+          {/* Registration Link */}
           <p className="mt-8 text-center text-slate-500">
+
             Don't have an account?{" "}
+
             <Link
               to="/register"
               className="font-semibold text-blue-600 hover:text-blue-700"
             >
               Sign Up
             </Link>
+
           </p>
 
         </div>
+
       </div>
 
     </div>
