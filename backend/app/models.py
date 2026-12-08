@@ -220,3 +220,42 @@ class AIReportSummary(Base):
         onupdate=lambda: datetime.now(timezone.utc),
         nullable=False
     )
+
+class AIReportChatMessage(Base):
+    __tablename__ = "ai_report_chat_messages"
+
+    id = Column(
+        Integer,
+        primary_key=True,
+        index=True,
+    )
+
+    record_id = Column(
+        Integer,
+        ForeignKey("medical_records.id"),
+        nullable=False,
+        index=True,
+    )
+
+    user_id = Column(
+        Integer,
+        ForeignKey("users.id"),
+        nullable=False,
+        index=True,
+    )
+
+    role = Column(
+        String(20),
+        nullable=False,
+    )
+
+    message = Column(
+        Text,
+        nullable=False,
+    )
+
+    created_at = Column(
+        DateTime,
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )

@@ -25,6 +25,7 @@ from ..models import (
     MedicalRecord,
     User,
     AIReportSummary,
+    AIReportChatMessage,
 )
 
 
@@ -458,6 +459,11 @@ def delete_medical_record(
         db.query(AIReportSummary).filter(
             AIReportSummary.record_id == record.id,
             AIReportSummary.user_id == current_user.id,
+        ).delete(synchronize_session=False)
+
+        db.query(AIReportChatMessage).filter(
+            AIReportChatMessage.record_id == record.id,
+            AIReportChatMessage.user_id == current_user.id,
         ).delete(synchronize_session=False)
 
         # Delete medical record

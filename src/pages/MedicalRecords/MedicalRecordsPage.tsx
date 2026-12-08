@@ -14,6 +14,7 @@ import {
   AlertCircle,
   CheckCircle,
   X,
+  Sparkles,
 } from "lucide-react";
 
 import { useNavigate } from "react-router-dom";
@@ -29,6 +30,7 @@ import {
 import { ApiError } from "../../services/api";
 import { logout } from "../../services/authService";
 import type { MedicalRecord } from "../../types/medicalRecords";
+import AIReportSummary from "../../components/medical/AIReportSummary";
 
 
 function MedicalRecordsPage() {
@@ -37,6 +39,8 @@ function MedicalRecordsPage() {
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const [records, setRecords] = useState<MedicalRecord[]>([]);
+  const [selectedAIRecord, setSelectedAIRecord] =
+  useState<MedicalRecord | null>(null);
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState("");
 
@@ -75,6 +79,10 @@ function MedicalRecordsPage() {
     );
   }, [navigate]);
 
+const handleAIUnauthorized = useCallback(() => {
+  logout();
+  navigate("/login", { replace: true });
+}, [navigate]);
 
   // Fetch medical records
   const fetchRecords = useCallback(async () => {
@@ -178,7 +186,7 @@ function MedicalRecordsPage() {
 
 
   // Save or upload medical record
-  
+
 const saveRecord = async () => {
   setError("");
   setSuccess("");
@@ -625,6 +633,30 @@ const saveRecord = async () => {
                     </span>
 
 
+                    {/* AI Report Analysis */}
+
+                    {record.file_name &&/\.(pdf|jpg|jpeg|png)$/i.test(record.file_name) && (
+
+                      <button
+                        type="button"
+                        title="AI Report Analysis"
+                        aria-label={`Analyse ${record.title} with AI`}
+                        onClick={() => setSelectedAIRecord(record)}
+                        disabled={
+                          busyRecordId !== null || uploading
+                        }
+                        className="flex items-center gap-2 rounded-lg bg-purple-50 px-3 py-2 text-sm font-medium text-purple-600 transition hover:bg-purple-100 disabled:opacity-40"
+                      >
+
+                        <Sparkles size={17} />
+
+                        AI Summary
+
+                      </button>
+
+                    )}
+
+
                     {/* View */}
                     <button
                       type="button"
@@ -849,7 +881,7 @@ const saveRecord = async () => {
 
 
           {/* Save Button */}
-          
+
 {/* Upload Button */}
 <div className="mt-6 flex justify-end">
 
@@ -886,6 +918,24 @@ const saveRecord = async () => {
         </div>
 
       </main>
+
+{/* AI Report Summary Modal */}
+
+{selectedAIRecord && (
+
+  <AIReportSummary
+    key={selectedAIRecord.id}
+    recordId={selectedAIRecord.id}
+    recordTitle={selectedAIRecord.title}
+    onClose={() => setSelectedAIRecord(null)}
+    onUnauthorized={handleAIUnauthorized}
+    onSummarySaved={() => {
+      setSuccess("AI report summary saved successfully!");
+    }}
+  />
+
+)}
+
       {/* Document Preview */}
       {preview && (
 

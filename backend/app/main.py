@@ -11,6 +11,7 @@ from app.routers.appointments import router as appointment_router
 from app.routers.emergency import router as emergency_router
 from app.routers.ai_reports import router as ai_reports_router
 from .routers.dashboard import router as dashboard_router
+from .routers.report_chat import router as report_chat_router
 
 
 app = FastAPI(title="MedVault AI API")
@@ -41,6 +42,7 @@ app.include_router(appointment_router)
 app.include_router(emergency_router)
 app.include_router(ai_reports_router)
 app.include_router(dashboard_router)
+app.include_router(report_chat_router)
 
 
 @app.get("/")
