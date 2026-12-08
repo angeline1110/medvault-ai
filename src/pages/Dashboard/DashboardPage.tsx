@@ -174,13 +174,18 @@ function DashboardPage() {
     {
       name: "Appointments",
       icon: CalendarDays,
-      path: null,
+      path: "/appointments",
     },
     {
       name: "AI Health Insights",
       icon: Activity,
       path: null,
     },
+    {
+      name: "Emergency Profile",
+      icon: ShieldAlert,
+      path: "/emergency",
+    },  
     {
       name: "My Profile",
       icon: UserRound,
@@ -370,8 +375,21 @@ function DashboardPage() {
           >
             Medicines
           </button>
-
+          
+          <button
+            onClick={() => navigate("/appointments")}
+            className="whitespace-nowrap rounded-lg px-4 py-2 text-sm text-slate-600"
+          >
+             Appointments
+          </button>
         </div>
+
+          <button
+  onClick={() => navigate("/emergency")}
+  className="whitespace-nowrap rounded-lg px-4 py-2 text-sm text-slate-600"
+>
+  Emergency
+</button>
 
 
         {/* Dashboard Content */}
@@ -713,9 +731,20 @@ function DashboardPage() {
                 {/* Upcoming Appointments */}
                 <div className="rounded-2xl bg-white p-6 shadow-sm ring-1 ring-slate-100">
 
-                  <h2 className="text-lg font-semibold text-slate-900">
-                    Upcoming Appointments
-                  </h2>
+                  <div className="flex items-center justify-between gap-3">
+
+  <h2 className="text-lg font-semibold text-slate-900">
+    Upcoming Appointments
+  </h2>
+
+  <button
+    onClick={() => navigate("/appointments")}
+    className="shrink-0 text-sm font-semibold text-blue-600 hover:text-blue-700"
+  >
+    View all
+  </button>
+
+</div>
 
                   <p className="mt-1 text-sm text-slate-500">
                     Your next scheduled visits
@@ -975,15 +1004,13 @@ function DashboardPage() {
 
 
                   <button
-                    disabled
-                    className="mt-5 cursor-not-allowed rounded-xl bg-white px-5 py-2.5 text-sm font-semibold text-red-600 opacity-60"
-                  >
-                    Manage Emergency Profile
-                  </button>
+  onClick={() => navigate("/emergency")}
+  className="mt-5 rounded-xl bg-white px-5 py-2.5 text-sm font-semibold text-red-600 transition hover:bg-red-50"
+>
+  Manage Emergency Profile
+</button>
 
-                  <p className="mt-3 text-xs text-red-100">
-                    Emergency profile management page coming soon.
-                  </p>
+                  
 
                 </div>
 

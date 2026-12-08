@@ -5,6 +5,7 @@ from io import BytesIO
 from typing import Literal
 
 import qrcode
+from dotenv import load_dotenv
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
@@ -22,9 +23,11 @@ router = APIRouter(
 )
 
 
+load_dotenv()
+
 PUBLIC_BASE_URL = os.getenv(
     "EMERGENCY_PUBLIC_BASE_URL",
-    "http://127.0.0.1:8000",
+    "http://localhost:5173",
 ).rstrip("/")
 
 
